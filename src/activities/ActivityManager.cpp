@@ -116,8 +116,6 @@ void ActivityManager::loop() {
     }
   }
 #endif
-  if (mappedInput.consumeSuppressedRelease()) return;
-
   if (currentActivity && currentActivity->requiresExclusiveStorageLoop()) {
     currentActivity->loop();
     // An exclusive-storage activity must restart rather than navigate away:

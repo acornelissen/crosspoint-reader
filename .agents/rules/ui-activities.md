@@ -53,8 +53,8 @@ Activities read that shared snapshot; a second update can erase an edge.
 Touch, Home, and shared-button actions may synthesize both edges in one frame.
 Trace them before assuming a physical hold. Keep one gesture with one semantic
 owner, preserve navigation-repeat cadence, and prevent a long action also firing
-the short release action. `wasLongPressed()` already suppresses that release;
-`ActivityManager::loop()` consumes it before activity dispatch.
+the short release action. `wasLongPressed()` already suppresses that release:
+`wasReleased()` hides it from every role of the physical key for that poll.
 
 ### Activity and popup transitions
 

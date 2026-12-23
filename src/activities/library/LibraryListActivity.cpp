@@ -775,9 +775,9 @@ bool LibraryListActivity::handleButtons() {
 
   // Every hold action fires at the threshold, mid-hold, including the ones
   // that open a dialog (remove-recent, delete). The release that follows is
-  // armed as suppressed by wasLongPressed() and consumed globally by
-  // ActivityManager::loop() before any activity runs, so it cannot land in
-  // the freshly opened confirmation and select its default.
+  // armed as suppressed by wasLongPressed() and hidden from every role of
+  // that key, so it cannot land in the freshly opened confirmation and select
+  // its default.
   if (mappedInput.wasLongPressed(MappedInputManager::Button::Confirm, LONG_PRESS_MS)) {
     if (tabsFocused()) {
       if (!degraded) toggleSortDirection();
