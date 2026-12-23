@@ -33,16 +33,18 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
   }
 
   size_t outPos = 0;
-  bool outputOk = true;
+  // Set on the first short write: nothing more is read, converted or written.
+  bool sinkStopped = false;
   auto flushOut = [&]() {
-    if (outPos > 0) {
+    if (outPos > 0 && !sinkStopped) {
       const size_t written = out.write(outBuf.get(), outPos);
-      outputOk = outputOk && (written == outPos);
-      outPos = 0;
+      sinkStopped = written != outPos;
     }
+    outPos = 0;
   };
 
   auto writeByte = [&](uint8_t b) {
+    if (sinkStopped) return;
     outBuf[outPos++] = b;
     if (outPos == OUT_BUF_SIZE) flushOut();
   };
@@ -79,7 +81,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
     seqLen = seqNeed = 0;
   };
 
-  while ((bytesRead = readFn(readerCtx, inBuf.get(), IN_BUF_SIZE)) > 0) {
+  while (!sinkStopped && (bytesRead = readFn(readerCtx, inBuf.get(), IN_BUF_SIZE)) > 0) {
     int startIdx = 0;
     if (isStart) {
       isStart = false;
@@ -88,7 +90,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
       }
     }
 
-    for (int i = startIdx; i < bytesRead; i++) {
+    for (int i = startIdx; i < bytesRead && !sinkStopped; i++) {
       uint8_t b = inBuf[i];
       if (seqNeed > 0) {
         if ((b & 0xC0) == 0x80) {
@@ -162,8 +164,9 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
 
   writeStr("\n</body>\n</html>\n");
   flushOut();
-  if (!outputOk) {
-    LOG_ERR("TXT", "Failed to stream complete HTML (write error or disk full)");
+  if (sinkStopped) {
+    // A caller that wanted only a prefix stops the sink too; callers report real failures.
+    LOG_DBG("TXT", "Output stopped before the end of the HTML");
     return false;
   }
   return true;

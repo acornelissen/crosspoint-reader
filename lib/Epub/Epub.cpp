@@ -30,24 +30,21 @@ std::string pathOnlyCachePath(const std::string& filepath, const std::string& ca
   return cacheDir + "/epub_" + std::to_string(std::hash<std::string>{}(filepath));
 }
 
-// The TXT/MD converter always runs to the end and reports a short write as an error. After an allowed
-// early stop, this drops the rest instead.
-class EarlyStopSink final : public Print {
+// Records a short write so the caller can tell an early stop from a failed conversion.
+class StopTrackingSink final : public Print {
  public:
-  EarlyStopSink(Print& out, const bool allowEarlyStop) : out(out), allowEarlyStop(allowEarlyStop) {}
+  explicit StopTrackingSink(Print& out) : out(out) {}
 
   size_t write(uint8_t c) override { return write(&c, 1); }
   size_t write(const uint8_t* buffer, size_t size) override {
-    if (stopped) return size;
     const size_t written = out.write(buffer, size);
-    if (written == size || !allowEarlyStop) return written;
-    stopped = true;
-    return size;
+    if (written != size) stopped = true;
+    return written;
   }
+  bool hasStopped() const { return stopped; }
 
  private:
   Print& out;
-  const bool allowEarlyStop;
   bool stopped = false;
 };
 }  // namespace
@@ -1100,8 +1097,9 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
   }
 
   if (Txt::isTxtOrMd(filepath)) {
-    EarlyStopSink sink(out, allowEarlyStop);
-    return Txt::streamTxtToHtml(filepath, sink);
+    // The converter stops at the first short write; after an allowed early stop that is success.
+    StopTrackingSink sink(out);
+    return Txt::streamTxtToHtml(filepath, sink) || (allowEarlyStop && sink.hasStopped());
   }
 
   const std::string path = FsHelpers::normalisePath(itemHref);

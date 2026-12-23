@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -80,6 +82,63 @@ TEST(TxtToHtmlTest, KeepsSequencesSplitAcrossReads) {
   const std::string html = convert(content);
   EXPECT_NE(html.find("a\xE2\x82\xAC" + kFooter), std::string::npos);
   EXPECT_EQ(html.find("\xEF\xBF\xBD"), std::string::npos);
+}
+
+// Takes `limit` bytes, then short-writes, like a probe that has what it needs.
+class LimitedPrint : public Print {
+ public:
+  explicit LimitedPrint(size_t limit) : limit(limit) {}
+  size_t limit;
+  std::string str;
+  int writesAfterShort = 0;
+  bool shortWritten = false;
+  size_t write(uint8_t b) override { return write(&b, 1); }
+  size_t write(const uint8_t* buffer, size_t size) override {
+    if (shortWritten) ++writesAfterShort;
+    const size_t n = std::min(size, limit - str.size());
+    str.append(reinterpret_cast<const char*>(buffer), n);
+    if (n < size) shortWritten = true;
+    return n;
+  }
+};
+
+struct CountingReader {
+  std::string data;
+  size_t pos = 0;
+  int calls = 0;
+};
+
+int countingRead(void* ctx, uint8_t* buf, size_t size) {
+  auto* r = static_cast<CountingReader*>(ctx);
+  ++r->calls;
+  const size_t n = std::min(size, r->data.size() - r->pos);
+  memcpy(buf, r->data.data() + r->pos, n);
+  r->pos += n;
+  return static_cast<int>(n);
+}
+
+TEST(TxtToHtmlTest, ShortWriteEndsConversionAndFails) {
+  CountingReader reader{std::string(256 * 1024, 'a')};
+  LimitedPrint out(100);
+  EXPECT_FALSE(TxtToHtml::stream("test.txt", &reader, countingRead, out));
+  EXPECT_EQ(reader.calls, 1);
+  EXPECT_EQ(out.writesAfterShort, 0);
+  EXPECT_EQ(out.str, (kHeader + std::string(256 * 1024, 'a')).substr(0, 100));
+}
+
+TEST(TxtToHtmlTest, ShortWriteOnFooterFails) {
+  CountingReader reader{"text"};
+  LimitedPrint out(kHeader.size() + 4);
+  EXPECT_FALSE(TxtToHtml::stream("test.txt", &reader, countingRead, out));
+  EXPECT_EQ(out.str, kHeader + "text");
+}
+
+TEST(TxtToHtmlTest, FullSinkReadsWholeFile) {
+  CountingReader reader{std::string(20000, 'b')};
+  StringPrint out;
+  EXPECT_TRUE(TxtToHtml::stream("test.txt", &reader, countingRead, out));
+  EXPECT_EQ(reader.pos, reader.data.size());
+  EXPECT_EQ(out.str, kHeader + std::string(20000, 'b') + kFooter);
 }
 
 }  // namespace
