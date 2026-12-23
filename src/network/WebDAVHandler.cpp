@@ -649,7 +649,8 @@ void WebDAVHandler::handleCopy(WebServer& s) {
   }
 
   srcFile.close();
-  dstFile.close();
+  // close() writes the final data: a failed close leaves the copy short.
+  if (!dstFile.close()) copyOk = false;
 
   if (copyOk) {
     sleepImageChanged(dstPath.c_str());

@@ -2602,16 +2602,18 @@ void CrossPointWebServer::handleFetch() {
   }
   if (file.isOpen()) {
     file.flush();
-    file.close();
+    // close() writes the final data: if it fails, the .part is short.
+    if (!file.close()) sdFull = true;
   }
   const int status = result.status;
   const size_t totalExpected = result.total;
-  bool complete = result.complete || (segmentBoundary && totalExpected > 0 && written >= totalExpected);
+  bool complete = !sdFull && (result.complete || (segmentBoundary && totalExpected > 0 && written >= totalExpected));
 
   const bool ok2xx = status >= 200 && status < 300;
   // A bounded segment ended mid-body: the browser requests the next one, so
-  // the .part stays and nothing is installed yet.
-  const bool midSegment = segmentBoundary && !complete && ok2xx;
+  // the .part stays and nothing is installed yet. A failed close is not a
+  // pause: the .part is short.
+  const bool midSegment = segmentBoundary && !complete && ok2xx && !sdFull;
 
   if (!complete && ok2xx && !midSegment) {
     Storage.remove(part.c_str());
