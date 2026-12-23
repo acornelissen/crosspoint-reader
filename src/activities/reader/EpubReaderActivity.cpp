@@ -45,6 +45,7 @@
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
 #include "MappedInputManager.h"
+#include "PageTurn.h"
 #include "ProgressMapper.h"
 #include "QrDisplayActivity.h"
 #include "QueuedTurns.h"
@@ -1106,8 +1107,8 @@ void EpubReaderActivity::loop() {
     int queued = forward ? pending : -pending;
     int held = 0;
     if (forward) {
-      const auto turns =
-          splitQueuedForwardTurns(queued, section->isBuilding(), section->currentPage, section->pageCount);
+      const auto turns = splitQueuedForwardTurns(queued, section->isBuilding() || section->isPartial(),
+                                                 section->currentPage, section->pageCount);
       queued = turns.now;
       held = turns.held;
     }
@@ -1602,7 +1603,8 @@ bool EpubReaderActivity::pageTurnLocked(bool isForwardTurn) {
   bleturner::acknowledgeLinkNote();
   clearDeferredReposition();
   if (isForwardTurn) {
-    if (section->currentPage < section->pageCount - 1 || section->isBuilding()) {
+    if (page_turn::forwardStaysInSection(section->currentPage, section->pageCount,
+                                         section->isBuilding() || section->isPartial())) {
       section->currentPage++;
       pendingTurnDirection = 1;
       lastPageTurnTime = millis();
@@ -2044,9 +2046,8 @@ void EpubReaderActivity::renderBook() {
     }
   }
 
-  if (!section->isBuilding() && section->pageCount > 0 &&
-      section->currentPage >= static_cast<int>(section->pageCount)) {
-    section->currentPage = section->pageCount - 1;
+  if (!section->isBuilding()) {
+    section->currentPage = page_turn::clampToSection(section->currentPage, static_cast<int>(section->pageCount));
   }
 
   applyDeferredReposition();
