@@ -126,6 +126,25 @@ def parse_yaml_file(filepath: str) -> Dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+PRINTF_SPECIFIER_RE = re.compile(
+    r"%%|%(?:\d+\$)?[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|h|ll|l|z|j|t|L)?[diouxXeEfFgGaAcspn]"
+)
+
+
+def printf_specifiers(text: str) -> List[str]:
+    """The printf conversions in *text*, in order ("%%" is text, not one)."""
+    return [m for m in PRINTF_SPECIFIER_RE.findall(text) if m != "%%"]
+
+
+def has_stray_percent(text: str) -> bool:
+    """A "%" that starts no conversion and is not "%%": printf would misread it."""
+    return "%" in PRINTF_SPECIFIER_RE.sub("", text)
+
+
+def _listed(specifiers: List[str]) -> str:
+    return ", ".join(specifiers) if specifiers else "none"
+
+
 def load_translations(
     translations_dir: str,
     verbose: bool = False,
@@ -244,6 +263,25 @@ def load_translations(
                     )
             row.append(value)
         translations[key] = row
+
+    # A string whose English has printf specifiers is a format: a translation
+    # must keep them, in the same order, or the call reads the wrong arguments.
+    mismatches: List[str] = []
+    for key in string_keys:
+        expected = printf_specifiers(english_data[key])
+        if not expected:
+            continue
+        for lang_idx, fname in enumerate(ordered_files):
+            if fname == english_file:
+                continue
+            text = translations[key][lang_idx]
+            found = printf_specifiers(text)
+            if found != expected:
+                mismatches.append(f"{yaml_dir / fname}: {key} has {_listed(found)}; English has {_listed(expected)}")
+            elif has_stray_percent(text):
+                mismatches.append(f"{yaml_dir / fname}: {key} has a lone %; write a literal percent sign as %%")
+    if mismatches:
+        raise ValueError("Keep English's printf specifiers, in the same order:\n  " + "\n  ".join(mismatches))
 
     # Warn about extra keys in non-English files
     for fname in ordered_files:
