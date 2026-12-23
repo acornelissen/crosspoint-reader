@@ -15,6 +15,18 @@ namespace {
 // ESP32 doesn't have real-time clock set by default, so we use a fixed epoch date
 // as a fallback. The date is not critical for WebDAV Class 1 operations.
 const char* FIXED_DATE = "Thu, 01 Jan 2024 00:00:00 GMT";
+// FAT matches names regardless of case and of trailing dots and spaces. Covers
+// the spellings clients send, not crafted ones such as 8.3 aliases.
+bool sameFatPath(const String& a, const String& b) {
+  const auto trimmedLength = [](const String& s) {
+    unsigned int n = s.length();
+    while (n > 0 && (s[n - 1] == '.' || s[n - 1] == ' ')) --n;
+    return n;
+  };
+  const unsigned int n = trimmedLength(a);
+  return n == trimmedLength(b) && strncasecmp(a.c_str(), b.c_str(), n) == 0;
+}
+
 }  // namespace
 
 // ── RequestHandler interface ─────────────────────────────────────────────────
@@ -585,6 +597,13 @@ void WebDAVHandler::handleCopy(WebServer& s) {
     return;
   }
 
+  // The temp and the .bak beside the destination are the copy's working
+  // files: a source with either name would be deleted or consumed.
+  if (sameFatPath(srcPath, dstPath + ".davtmp") || sameFatPath(srcPath, dstPath + ".bak")) {
+    s.send(403, "text/plain", "Cannot copy a working file onto its destination");
+    return;
+  }
+
   if (!Storage.exists(srcPath.c_str())) {
     s.send(404, "text/plain", "Source not found");
     return;
@@ -621,11 +640,22 @@ void WebDAVHandler::handleCopy(WebServer& s) {
   }
 
   if (dstExists) {
-    Storage.remove(dstPath.c_str());
+    HalFile existing = Storage.open(dstPath.c_str());
+    const bool isDirectory = existing && existing.isDirectory();
+    if (existing) existing.close();
+    if (isDirectory) {
+      srcFile.close();
+      s.send(403, "text/plain", "Cannot overwrite a directory");
+      return;
+    }
   }
 
+  // Copy to a temp file and replace the destination only once the copy is
+  // whole, so a failed copy keeps the original.
+  const String tempPath = dstPath + ".davtmp";
+  Storage.remove(tempPath.c_str());
   HalFile dstFile;
-  if (!Storage.openFileForWrite("DAV", dstPath, dstFile)) {
+  if (!Storage.openFileForWrite("DAV", tempPath, dstFile)) {
     srcFile.close();
     s.send(500, "text/plain", "Failed to create destination");
     return;
@@ -651,6 +681,7 @@ void WebDAVHandler::handleCopy(WebServer& s) {
   srcFile.close();
   // close() writes the final data: a failed close leaves the copy short.
   if (!dstFile.close()) copyOk = false;
+  if (copyOk) copyOk = Storage.replaceFile(tempPath.c_str(), dstPath.c_str());
 
   if (copyOk) {
     sleepImageChanged(dstPath.c_str());
@@ -658,7 +689,7 @@ void WebDAVHandler::handleCopy(WebServer& s) {
     if (library::isLibraryBookFile(dstPath.c_str())) library::markLibraryIndexDirty();
     s.send(dstExists ? 204 : 201);
   } else {
-    Storage.remove(dstPath.c_str());
+    Storage.remove(tempPath.c_str());
     s.send(500, "text/plain", "Copy failed - disk full?");
   }
 }

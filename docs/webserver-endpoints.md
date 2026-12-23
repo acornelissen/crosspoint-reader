@@ -527,7 +527,10 @@ OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, MKCOL, MOVE, COPY, LOCK, UNLOCK
 
 Notes:
 
-- `PUT` writes to a temporary `.davtmp` file first, then renames it into place.
+- `PUT` and `COPY` write to a temporary `.davtmp` file first, then rename it into
+  place, so a failed transfer keeps the existing file. Replacing a file therefore
+  needs free space for the whole new copy. `COPY` will not overwrite a
+  directory.
 - Protected paths are rejected.
 - `LOCK` and `UNLOCK` are accepted for client compatibility only. The server
   does not implement full WebDAV Class 2 locking semantics such as persistent
