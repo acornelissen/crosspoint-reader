@@ -45,6 +45,7 @@
 #include "KOReaderCredentialStore.h"
 #include "KOReaderSyncActivity.h"
 #include "MappedInputManager.h"
+#include "ProgressFile.h"
 #include "ProgressMapper.h"
 #include "QrDisplayActivity.h"
 #include "QueuedTurns.h"
@@ -310,7 +311,7 @@ bool EpubReaderActivity::loadBook() {
 
   bool progressLoaded = false;
   HalFile f;
-  if (Storage.openFileForRead("ERS", epub->getCachePath() + "/progress.bin", f)) {
+  if (ProgressFile::openForRead("ERS", epub->getCachePath() + "/progress.bin", f)) {
     uint8_t data[10];
     int dataSize = f.read(data, sizeof(data));
     if (dataSize == 4 || dataSize == 6 || dataSize == 10) {

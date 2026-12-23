@@ -19,10 +19,10 @@ namespace ProgressFile {
 // a broken FAT cluster chain that the firmware could neither rewrite nor clear,
 // stranding the book on an old page (issue #2275).
 //
-// This is crash-safe, not metadata-atomic: on FAT the replace is remove + rename,
-// two separate directory operations, so a crash between them can leave neither
-// file -- which simply reads as "no saved progress" on next launch, never a
-// corrupt or unclearable file. The point is that progress.bin is never torn.
+// The replace is Storage.replaceFile, which moves the old file aside to
+// progress.bin.bak first. A crash between its two renames leaves the .bak and no
+// progress.bin; openForRead falls back to the .bak, so at worst the previous
+// position loads.
 //
 // Note: this prevents corruption on a healthy card going forward. It cannot
 // repair an already-corrupted progress.bin -- removing the stale file may itself
@@ -45,20 +45,30 @@ inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, size_
               (unsigned)len);
       return false;
     }
-    f.flush();
-    // f (the temp file) is closed at scope exit (DESTRUCTOR_CLOSES_FILE=1) before
-    // the rename below -- SdFat must not rename a path that still has an open FsFile.
+    // Close here and check it: a failed close must not replace good progress
+    // with a short temp. The file must also be closed before it is renamed.
+    if (!f.close()) {
+      LOG_ERR("PRG", "Close failed saving progress to %s", tmpPath.c_str());
+      Storage.remove(tmpPath.c_str());
+      return false;
+    }
   }
 
-  // SdFat's rename does not overwrite an existing destination, so drop the old
-  // canonical file first. The brief window where neither file exists reads as
-  // "no saved progress" on next launch -- never a corrupt, unclearable file.
-  Storage.remove(finalPath.c_str());
-  if (!Storage.rename(tmpPath.c_str(), finalPath.c_str())) {
-    LOG_ERR("PRG", "Failed to rename temp progress into place: %s", finalPath.c_str());
+  if (!Storage.replaceFile(tmpPath.c_str(), finalPath.c_str())) {
+    LOG_ERR("PRG", "Failed to replace progress file: %s", finalPath.c_str());
+    Storage.remove(tmpPath.c_str());
     return false;
   }
   return true;
+}
+
+// Opens `path` for reading; when it is missing, opens `path.bak`, which a save
+// cut short inside replaceFile leaves behind. Nothing is deleted: the next save
+// restores or cleans the .bak itself.
+inline bool openForRead(const char* moduleName, const std::string& path, HalFile& file) {
+  if (Storage.openFileForRead(moduleName, path, file)) return true;
+  if (Storage.exists(path.c_str())) return false;
+  return Storage.openFileForRead(moduleName, path + ".bak", file);
 }
 
 }  // namespace ProgressFile
