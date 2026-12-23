@@ -2717,9 +2717,11 @@ void CrossPointWebServer::handlePluginFsUpload() {
       return;
     case UPLOAD_FILE_END:
       if (st.errorStatus) return;
-      st.file.close();
-      // An empty body must not replace existing credentials with nothing.
-      if (st.bytes == 0) {
+      // close() writes the final data: a failed close must not replace the original.
+      if (!st.file.close()) {
+        fail(500, "sd write failed");
+      } else if (st.bytes == 0) {
+        // An empty body must not replace existing credentials with nothing.
         fail(400, "empty body");
       } else if (!Storage.replaceFile(st.tmp.c_str(), st.path.c_str())) {
         fail(500, "sd write failed");
@@ -3023,7 +3025,11 @@ void CrossPointWebServer::onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* 
           // Zero-byte upload: complete immediately without waiting for BIN frames
           if (wsUploadSize == 0) {
             // Explicit close() required: file-scope global persists beyond function scope
-            wsUploadFile.close();
+            if (!wsUploadFile.close()) {
+              abortWsUpload("WS");
+              wsServer->sendTXT(num, "ERROR:Write failed - disk full?");
+              return;
+            }
             wsLastCompleteName = wsUploadFileName;
             wsLastCompleteSize = 0;
             wsLastCompleteAt = millis();
@@ -3080,7 +3086,12 @@ void CrossPointWebServer::onWebSocketEvent(uint8_t num, WStype_t type, uint8_t* 
       // Check if upload complete
       if (wsUploadReceived >= wsUploadSize) {
         // Explicit close() required: file-scope global persists beyond function scope
-        wsUploadFile.close();
+        // close() writes the final data: a failed close is a failed upload.
+        if (!wsUploadFile.close()) {
+          abortWsUpload("WS");
+          wsServer->sendTXT(num, "ERROR:Write failed - disk full?");
+          return;
+        }
         wsUploadInProgress = false;
         wsUploadClientNum = 255;
 
@@ -3327,8 +3338,10 @@ void CrossPointWebServer::handleFontUploadData() {
         fontUpload.bytesWritten += fontUpload.bufferPos;
         fontUpload.bufferPos = 0;
       }
-      if (fontUpload.file.isOpen()) {
-        fontUpload.file.close();
+      // close() writes the final data: a failed close leaves a truncated font.
+      if (fontUpload.file.isOpen() && !fontUpload.file.close()) {
+        LOG_ERR("WEB", "Font upload close failed: %s", fontUpload.filePath.c_str());
+        fontUpload.valid = false;
       }
       fontUpload.bufferPos = 0;
       fontUpload.buffer.reset();
